@@ -53,6 +53,9 @@ struct State {
     /// document id -> hash of the ink last delivered from `done`
     #[serde(default)]
     done: BTreeMap<String, String>,
+    /// Something was added that the tablet's interface has not loaded yet.
+    #[serde(default)]
+    restart_pending: bool,
 }
 
 fn expand(path: &str) -> PathBuf {
@@ -127,17 +130,17 @@ fn save(path: &Path, state: &State) -> Result<()> {
 }
 
 /// Makes sure the synced folder and its done subfolder exist.
-/// Returns the folder's id and whether anything was created.
-fn ensure_folders(tablet: &Tablet, config: &Config, dry: bool) -> Result<(String, bool)> {
+/// Returns the folder's id.
+fn ensure_folders(tablet: &Tablet, config: &Config, dir: &Path, state: &mut State, dry: bool) -> Result<String> {
     let docs = library(tablet)?;
-    let mut created = false;
     let mut create = |name: &str, parent: &str| -> Result<String> {
         let id = uuid::Uuid::new_v4().to_string();
         println!("create folder {name}");
         if !dry {
             upload(tablet, &id, &metadata("CollectionType", name, parent), &json!({}), None)?;
+            state.restart_pending = true;
+            save(&dir.join(".state.json"), state)?;
         }
-        created = true;
         Ok(id)
     };
     let folder = match find_folder(&docs, &config.folder)? {
@@ -148,7 +151,7 @@ fn ensure_folders(tablet: &Tablet, config: &Config, dry: bool) -> Result<(String
     if find_folder(&docs, &format!("{}/{}", config.folder, config.done_folder))?.is_none() {
         create(&config.done_folder, &folder)?;
     }
-    Ok((folder, created))
+    Ok(folder)
 }
 
 /// Whether ink was saved recently enough that a restart could interrupt writing.
@@ -161,7 +164,7 @@ fn writing(tablet: &Tablet, minutes: u32) -> Result<bool> {
 }
 
 /// Sends new PDFs from the outbox. Never changes or removes anything already there.
-fn push(tablet: &Tablet, folder: &str, dir: &Path, state: &mut State, dry: bool) -> Result<bool> {
+fn push(tablet: &Tablet, folder: &str, dir: &Path, state: &mut State, dry: bool) -> Result<()> {
     let mut new = Vec::new();
     for entry in fs::read_dir(dir.join("outbox"))? {
         let path = entry?.path();
@@ -171,7 +174,6 @@ fn push(tablet: &Tablet, folder: &str, dir: &Path, state: &mut State, dry: bool)
             new.push((name, path));
         }
     }
-    let mut sent = false;
     for (name, path) in new {
         if !fs::read(&path)?.starts_with(b"%PDF") {
             eprintln!("skipping {name}: not a PDF");
@@ -185,10 +187,10 @@ fn push(tablet: &Tablet, folder: &str, dir: &Path, state: &mut State, dry: bool)
         let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
         upload(tablet, &id, &metadata("DocumentType", title, folder), &json!({"fileType": "pdf"}), Some(&path))?;
         state.sent.insert(name, id);
+        state.restart_pending = true;
         save(&dir.join(".state.json"), state)?;
-        sent = true;
     }
-    Ok(sent)
+    Ok(())
 }
 
 /// (page id, index of the PDF page underneath, if any)
@@ -320,13 +322,16 @@ fn sync(config: &Config, dry: bool) -> Result<()> {
     if busy {
         println!("tablet in use: a real run would hold uploads");
     }
-    let (folder, created) = ensure_folders(&tablet, config, dry)?;
+    let folder = ensure_folders(&tablet, config, &dir, &mut state, dry)?;
     let sent = push(&tablet, &folder, &dir, &mut state, dry);
-    // Restart even if a later upload failed, so earlier ones show up.
-    if !dry && (created || !matches!(sent, Ok(false))) {
+    // Even if a later upload failed, so earlier ones show up. Stays pending
+    // until it succeeds, in case the tablet drops off first.
+    if !dry && state.restart_pending {
         tablet.restart_ui()?;
+        state.restart_pending = false;
+        save(&state_path, &state)?;
     }
-    sent.map(|_| ())
+    sent
 }
 
 const USAGE: &str = "usage: remarkable-sync [--config FILE] COMMAND
