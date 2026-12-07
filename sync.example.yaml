@@ -1,0 +1,14 @@
+# Copy to ~/.config/remarkable-sync/config.yaml and edit.
+# Relative paths start at the config file's directory.
+
+host: root@TABLET_IP        # your tablet's address
+key: ~/.ssh/remarkable      # SSH key the tablet accepts
+folder: agents              # folder on the tablet; "parent/child" works too
+dir: ~/remarkable-agents    # local directory for questions and answers
+
+# on_notes: ./react.sh      # run with the notes directory as $1 for each answer
+# env:                      # extra environment variables for on_notes
+#   CLAUDE_BIN: /path/to/claude
+# done_folder: done         # subfolder that marks a document as answered
+# interval_seconds: 60      # time between syncs with --watch
+# quiet_minutes: 5          # hold uploads until no ink was saved this long; 0 never holds
