@@ -8,9 +8,9 @@ you only need `ask` and `answer`.
 
 1. Make a PDF that stands on its own: what you need decided, the context to
    decide it, the choices, and blank space to write.
-2. Give it a new, descriptive name, such as `2026-01-31-release-date.pdf`. A name
+2. Give it a new, descriptive name, such as `cluster-design-00.pdf`. A name
    can only be used once, so a revised question needs a new name.
-3. Run `remarkable-sync ask 2026-01-31-release-date.pdf`.
+3. Run `remarkable-sync ask cluster-design-00.pdf`.
 
 Sending restarts the tablet's screen, so send only what is worth their time. It
 waits while they are writing and while the tablet is asleep.

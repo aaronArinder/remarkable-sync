@@ -1,5 +1,7 @@
 # remarkable-sync
 
+I use a reMarkable as an IDE. It's super nice, keeps the head clear and undistracted, and makes it easier to focus on the right stuff. Big fan of calm technology.
+
 Lets agents ask you things on a reMarkable 2. An agent sends a PDF to your
 tablet, you write on it, and the agent reads your handwriting.
 
@@ -14,7 +16,7 @@ It talks to the tablet over SSH.
 
 ## Requirements
 
-- A reMarkable 2 on the same network. It must be awake to sync.
+- A reMarkable 2 on the same network. It must be awake to sync. This probably works for other versions of the reMarkable, but it hasn't been tested
 - [Nix](https://nixos.org/download) with flakes enabled. Developed on macOS
   (Intel); other platforms in `flake.nix` are untested.
 - Optional, for transcription: [Claude Code](https://claude.com/claude-code),
