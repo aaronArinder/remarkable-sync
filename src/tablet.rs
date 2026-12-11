@@ -71,3 +71,7 @@ impl Tablet<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "tests/tablet.rs"]
+mod tests;

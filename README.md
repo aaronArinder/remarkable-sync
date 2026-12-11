@@ -110,9 +110,11 @@ waits for that file.
 ## Development
 
     nix develop -c cargo build
+    nix develop -c cargo test
 
-There are no automated tests. To try changes without a tablet, point
-`local_root` at a copy of the document store.
+The tests need no tablet: they run against temporary directories, with stand-ins
+for `ssh` and `claude`. To try changes by hand, point `local_root` at a copy of
+the document store.
 
 ## License
 

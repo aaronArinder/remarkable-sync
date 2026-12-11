@@ -119,3 +119,7 @@ pub fn parse(data: &[u8]) -> Result<Vec<Stroke>> {
     }
     Ok(strokes)
 }
+
+#[cfg(test)]
+#[path = "tests/ink.rs"]
+mod tests;

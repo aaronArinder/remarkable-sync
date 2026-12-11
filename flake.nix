@@ -10,6 +10,7 @@
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ p.makeWrapper ];
+          nativeCheckInputs = [ p.poppler-utils ];
           postInstall = ''
             wrapProgram $out/bin/remarkable-sync \
               --prefix PATH : ${p.poppler-utils}/bin \

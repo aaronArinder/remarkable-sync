@@ -69,3 +69,7 @@ pub fn page(strokes: &[Stroke], pdf: Option<(&Path, usize)>, out: &Path) -> Resu
     canvas.save_png(out)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests/render.rs"]
+mod tests;

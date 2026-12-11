@@ -72,7 +72,8 @@ fn now_ms() -> String {
 /// Every metadata file on the tablet, keyed by document id.
 fn library(tablet: &Tablet) -> Result<BTreeMap<String, Value>> {
     let raw = tablet.read(
-        r#"for f in *.metadata; do printf '\036%s\037' "${f%.metadata}"; cat "$f"; done"#,
+        // With no matches the pattern stays as written, so check that `f` exists.
+        r#"for f in *.metadata; do [ -e "$f" ] || continue; printf '\036%s\037' "${f%.metadata}"; cat "$f" || exit 1; done"#,
     )?;
     let mut docs = BTreeMap::new();
     for record in String::from_utf8(raw)?.split('\u{1e}').skip(1) {
@@ -214,12 +215,19 @@ fn pages(content: &Value) -> Vec<(String, Option<usize>)> {
     }
 }
 
-/// Renders annotated pages of one document. Returns false if the ink is unchanged.
+/// Renders annotated pages of one document. Returns false if there is nothing
+/// new to deliver: the ink is unchanged, or there is no handwriting. Notes from
+/// an earlier delivery are removed once the handwriting is gone.
 fn export(tablet: &Tablet, id: &str, title: &str, dir: &Path, state: &mut State) -> Result<bool> {
     let listing = tablet.read(&format!("[ ! -d {id} ] || find {id} -name '*.rm' -exec md5sum {{}} + 2>/dev/null || find {id} -name '*.rm' -exec md5 -r {{}} +"))?;
     let mut lines: Vec<&[u8]> = listing.split(|&b| b == b'\n').filter(|l| !l.is_empty()).collect();
     lines.sort();
+    let out = dir.join("notes").join(id);
     if lines.is_empty() {
+        if out.exists() {
+            fs::remove_dir_all(&out)?;
+        }
+        state.done.remove(id);
         return Ok(false);
     }
     let hash = format!("{:x}", Sha256::digest(lines.join(&b'\n')));
@@ -235,7 +243,6 @@ fn export(tablet: &Tablet, id: &str, title: &str, dir: &Path, state: &mut State)
     let content: Value = serde_json::from_slice(&fs::read(raw.join(format!("{id}.content")))?)?;
     let pdf = raw.join(format!("{id}.pdf"));
 
-    let out = dir.join("notes").join(id);
     if out.exists() {
         fs::remove_dir_all(&out)?;
     }
@@ -244,7 +251,8 @@ fn export(tablet: &Tablet, id: &str, title: &str, dir: &Path, state: &mut State)
     for (index, (page, under)) in pages(&content).into_iter().enumerate() {
         let Ok(data) = fs::read(raw.join(id).join(format!("{page}.rm"))) else { continue };
         let strokes = ink::parse(&data).with_context(|| format!("{title} page {}", index + 1))?;
-        if strokes.is_empty() {
+        // Eraser strokes and strokes without points leave no mark.
+        if strokes.iter().all(|s| matches!(s.tool, 6 | 8) || s.points.is_empty()) {
             continue;
         }
         let file = format!("page-{:03}.png", index + 1);
@@ -252,12 +260,17 @@ fn export(tablet: &Tablet, id: &str, title: &str, dir: &Path, state: &mut State)
         render::page(&strokes, under, &out.join(&file))?;
         annotated.push(file);
     }
+    if annotated.is_empty() {
+        fs::remove_dir_all(&out)?;
+        state.done.insert(id.to_string(), hash);
+        return Ok(false);
+    }
     let source = state.sent.iter().find(|(_, v)| *v == id).map(|(k, _)| k.clone());
     // Written last: its presence means the pages are complete.
     fs::write(out.join("manifest.json"), serde_json::to_vec_pretty(
         &json!({"title": title, "source": source, "pages": annotated, "updated": now_ms()}))?)?;
     state.done.insert(id.to_string(), hash);
-    Ok(!annotated.is_empty())
+    Ok(true)
 }
 
 fn pull(tablet: &Tablet, config: &Config, dir: &Path, state: &mut State, dry: bool) -> Result<()> {
@@ -459,3 +472,11 @@ fn main() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests/main.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "../tests/common/fixtures.rs"]
+mod fixtures;
