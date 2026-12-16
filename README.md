@@ -61,6 +61,24 @@ which is not an official interface.
 To keep it running in the background, run `remarkable-sync sync --watch` under
 launchd, systemd or similar.
 
+## Several projects, one watcher
+
+Each project keeps its own config. Link them into one directory and run a single
+process, so only it restarts the tablet's screen:
+
+    mkdir -p ~/.config/remarkable-sync/watch.d
+    ln -s ~/projects/blog/remarkable-sync.yaml ~/.config/remarkable-sync/watch.d/blog.yaml
+    remarkable-sync watch
+
+The directory is read again on each pass, so a new link needs no restart. Stop
+any `sync --watch` jobs for the same configs. Each config needs its own `dir`.
+`remarkable-sync status` shows whether the watcher is running and when it last
+reached the tablet. Anything on this computer can use `ask` and `answer` at once.
+
+`remarkable-sync replace NAME FILE.pdf` swaps the PDF under an earlier question.
+Keep the page count the same. A document with handwriting, or one that was
+deleted, is left alone and `<dir>/replace/NAME.refused` says why.
+
 ## Use it with an agent
 
 Tell the agent:
@@ -86,6 +104,8 @@ directory.
 | `done_folder` | `done` | Subfolder that marks a document as answered |
 | `interval_seconds` | `60` | Time between syncs with `--watch` |
 | `quiet_minutes` | `5` | Hold uploads until no ink was saved this long |
+| `restart_gap_minutes` | `5` | `watch` leaves this long between restarts of the screen |
+| `in_place` | `false` | Collect every document under `folder` where it lies, with its subfolder in `manifest.json` |
 | `local_root` | none | Use a copy of the document store instead of a tablet (testing) |
 
 ## Answers
@@ -106,7 +126,7 @@ waits for that file.
 - Typed text and text-snapped highlights are not rendered. Stroke width and
   colour are approximate. Handwriting on blank pages is lightly tested.
 - A document name can only be used once.
-- Nothing on the tablet is overwritten or deleted. An interrupted upload can
+- Only `replace` overwrites anything on the tablet. An interrupted upload can
   leave an `.incoming-<id>` directory there.
 
 ## Development

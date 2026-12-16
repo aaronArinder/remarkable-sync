@@ -35,6 +35,15 @@ impl Tablet<'_> {
         Ok(out.stdout)
     }
 
+    /// Runs `script` with `input` on stdin and returns what it printed.
+    pub fn pipe(&self, script: &str, input: &Path) -> Result<String> {
+        let out = self.shell(script)?.stdin(std::fs::File::open(input)?).stderr(Stdio::inherit()).output()?;
+        if !out.status.success() {
+            bail!("tablet command failed ({}). Is it awake?", out.status);
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
     /// Streams a tar from the tablet into `dest`.
     pub fn fetch(&self, script: &str, dest: &Path) -> Result<()> {
         let mut src = self.shell(script)?.stdout(Stdio::piped()).spawn()?;

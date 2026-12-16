@@ -1,6 +1,7 @@
 mod ink;
 mod render;
 mod tablet;
+mod watch;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,17 @@ struct Config {
     env: BTreeMap<String, String>,
     /// Point at a copy of the store instead of a tablet.
     local_root: Option<String>,
+    /// `watch` leaves at least this long between restarts of the tablet's interface.
+    #[serde(default = "restart_gap_minutes")]
+    restart_gap_minutes: u32,
+    /// Collect every document under `folder` where it lies, instead of from
+    /// `done_folder`. A document is read once its ink has been quiet.
+    #[serde(default)]
+    in_place: bool,
+}
+
+fn restart_gap_minutes() -> u32 {
+    5
 }
 
 fn quiet_minutes() -> u32 {
@@ -105,6 +117,23 @@ fn find_folder(docs: &BTreeMap<String, Value>, path: &str) -> Result<Option<Stri
     Ok(Some(parent))
 }
 
+/// The names of the folders from `root` down to `meta`, or None if it is elsewhere.
+fn below(docs: &BTreeMap<String, Value>, meta: &Value, root: &str) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    let mut parent = meta["parent"].as_str()?;
+    // The limit stops a loop of parents.
+    for _ in 0..32 {
+        if parent == root {
+            names.reverse();
+            return Some(names);
+        }
+        let folder = docs.get(parent)?;
+        names.push(folder["visibleName"].as_str()?.to_string());
+        parent = folder["parent"].as_str()?;
+    }
+    None
+}
+
 fn metadata(kind: &str, name: &str, parent: &str) -> Value {
     json!({"createdTime": now_ms(), "lastModified": now_ms(), "parent": parent,
            "pinned": false, "type": kind, "visibleName": name})
@@ -149,7 +178,7 @@ fn ensure_folders(tablet: &Tablet, config: &Config, dir: &Path, state: &mut Stat
         None if config.folder.contains('/') => bail!("create `{}` on the tablet first", config.folder),
         None => create(&config.folder, "")?,
     };
-    if find_folder(&docs, &format!("{}/{}", config.folder, config.done_folder))?.is_none() {
+    if !config.in_place && find_folder(&docs, &format!("{}/{}", config.folder, config.done_folder))?.is_none() {
         create(&config.done_folder, &folder)?;
     }
     Ok(folder)
@@ -190,6 +219,45 @@ fn push(tablet: &Tablet, folder: &str, dir: &Path, state: &mut State, dry: bool)
         state.sent.insert(name, id);
         state.restart_pending = true;
         save(&dir.join(".state.json"), state)?;
+    }
+    Ok(())
+}
+
+/// Swaps the PDF under documents that were sent earlier and have no handwriting.
+/// A refusal is left in `replace/NAME.refused` for whoever asked.
+fn replace(tablet: &Tablet, dir: &Path, state: &mut State, dry: bool) -> Result<()> {
+    let Ok(entries) = fs::read_dir(dir.join("replace")) else { return Ok(()) };
+    for entry in entries {
+        let path = entry?.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        if name.starts_with('.') || !name.to_ascii_lowercase().ends_with(".pdf") {
+            continue;
+        }
+        // Not delivered yet: the first copy goes out, then this one replaces it.
+        let Some(id) = state.sent.get(&name) else { continue };
+        let id = uuid::Uuid::parse_str(id)?.to_string();
+        println!("replace {name}");
+        if dry {
+            continue;
+        }
+        let size = fs::metadata(&path)?.len();
+        let script = format!(
+            "if [ ! -f {id}.metadata ] || grep -Eq '\"parent\": *\"trash\"|\"deleted\": *true' {id}.metadata; then echo gone; \
+             elif ls {id}/*.rm >/dev/null 2>&1; then echo ink; \
+             else cat > {id}.pdf.part && [ $(wc -c < {id}.pdf.part) -eq {size} ] && mv {id}.pdf.part {id}.pdf && rm -rf {id}.thumbnails && echo replaced; fi"
+        );
+        match tablet.pipe(&script, &path)?.as_str() {
+            "replaced" => {
+                state.restart_pending = true;
+                save(&dir.join(".state.json"), state)?;
+            }
+            reason @ ("gone" | "ink") => {
+                println!("cannot replace {name}: {reason}");
+                fs::write(dir.join("replace").join(format!("{name}.refused")), reason)?;
+            }
+            other => bail!("replacing {name}: unexpected reply `{other}`"),
+        }
+        fs::remove_file(&path)?;
     }
     Ok(())
 }
@@ -275,13 +343,21 @@ fn export(tablet: &Tablet, id: &str, title: &str, dir: &Path, state: &mut State)
 
 fn pull(tablet: &Tablet, config: &Config, dir: &Path, state: &mut State, dry: bool) -> Result<()> {
     let docs = library(tablet)?;
-    let path = format!("{}/{}", config.folder, config.done_folder);
+    let path = match config.in_place {
+        true => config.folder.clone(),
+        false => format!("{}/{}", config.folder, config.done_folder),
+    };
     let Some(folder) = find_folder(&docs, &path)? else {
         println!("folder {path} is not on the tablet yet");
         return Ok(());
     };
     for (id, meta) in &docs {
-        if meta["type"] != "DocumentType" || meta["parent"] != folder.as_str() {
+        if meta["type"] != "DocumentType" {
+            continue;
+        }
+        // The folders between `folder` and the document.
+        let Some(inside) = below(&docs, meta, &folder) else { continue };
+        if !config.in_place && !inside.is_empty() {
             continue;
         }
         let title = meta["visibleName"].as_str().unwrap_or("untitled");
@@ -289,11 +365,24 @@ fn pull(tablet: &Tablet, config: &Config, dir: &Path, state: &mut State, dry: bo
             println!("done: {title}");
             continue;
         }
+        // Half-written pages wait for the writer to stop.
+        if config.in_place && config.quiet_minutes > 0 {
+            let recent = format!("[ ! -d {id} ] || find {id} -name '*.rm' -mmin -{}", config.quiet_minutes);
+            if !tablet.read(&recent)?.is_empty() {
+                continue;
+            }
+        }
         match export(tablet, id, title, dir, state) {
             Ok(false) => {}
             Ok(true) => {
                 let out = dir.join("notes").join(id);
                 println!("notes: {title} -> {}", out.display());
+                if config.in_place {
+                    let path = out.join("manifest.json");
+                    let mut manifest: Value = serde_json::from_slice(&fs::read(&path)?)?;
+                    manifest["folder"] = inside.join("/").into();
+                    fs::write(&path, serde_json::to_vec_pretty(&manifest)?)?;
+                }
                 if let Some(hook) = &config.on_notes {
                     // Forget the delivery if the hook fails, so it runs again.
                     match Command::new(expand(hook)).arg(&out).envs(&config.env).status() {
@@ -312,22 +401,72 @@ fn pull(tablet: &Tablet, config: &Config, dir: &Path, state: &mut State, dry: bo
     save(&dir.join(".state.json"), state)
 }
 
+/// One config's directory, key and state, loaded for a pass.
+struct Project<'a> {
+    config: &'a Config,
+    dir: PathBuf,
+    key: PathBuf,
+    local: Option<PathBuf>,
+    state: State,
+}
+
+impl<'a> Project<'a> {
+    fn open(config: &'a Config) -> Result<Self> {
+        let dir = expand(&config.dir);
+        fs::create_dir_all(dir.join("outbox"))?;
+        let state = match fs::read(dir.join(".state.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
+            Err(e) => return Err(e.into()),
+        };
+        let key = expand(&config.key);
+        let local = config.local_root.as_deref().map(expand);
+        Ok(Project { config, dir, key, local, state })
+    }
+
+    fn parts(&mut self) -> (Tablet<'_>, &Config, &Path, &mut State) {
+        let tablet = Tablet { host: self.config.host.as_deref(), key: &self.key, local_root: self.local.as_deref() };
+        (tablet, self.config, &self.dir, &mut self.state)
+    }
+
+    fn collect(&mut self, dry: bool) -> Result<()> {
+        let (tablet, config, dir, state) = self.parts();
+        pull(&tablet, config, dir, state, dry)
+    }
+
+    /// Sends and replaces. The caller restarts the interface.
+    fn deliver(&mut self, dry: bool) -> Result<()> {
+        let (tablet, config, dir, state) = self.parts();
+        let folder = ensure_folders(&tablet, config, dir, state, dry)?;
+        push(&tablet, &folder, dir, state, dry)?;
+        replace(&tablet, dir, state, dry)
+    }
+
+    /// Whether anything is waiting to reach the tablet.
+    fn queued(&self) -> bool {
+        let has = |sub: &str, wanted: &dyn Fn(&str) -> bool| {
+            fs::read_dir(self.dir.join(sub)).into_iter().flatten().flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .any(|n| !n.starts_with('.') && n.to_ascii_lowercase().ends_with(".pdf") && wanted(&n))
+        };
+        self.state.restart_pending
+            || has("outbox", &|n| !self.state.sent.contains_key(n))
+            || has("replace", &|n| self.state.sent.contains_key(n))
+    }
+
+    /// Call only after a successful restart, or none was needed.
+    fn restarted(&mut self) -> Result<()> {
+        self.state.restart_pending = false;
+        save(&self.dir.join(".state.json"), &self.state)
+    }
+}
+
 fn sync(config: &Config, dry: bool) -> Result<()> {
-    let dir = expand(&config.dir);
-    fs::create_dir_all(dir.join("outbox"))?;
-    let key = expand(&config.key);
-    let local = config.local_root.as_deref().map(expand);
-    let tablet = Tablet { host: config.host.as_deref(), key: &key, local_root: local.as_deref() };
-    let state_path = dir.join(".state.json");
-    let mut state: State = match fs::read(&state_path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
-        Err(e) => return Err(e.into()),
-    };
+    let mut project = Project::open(config)?;
     // Pull first: creating or sending restarts the tablet's interface.
-    pull(&tablet, config, &dir, &mut state, dry)?;
+    project.collect(dry)?;
     // A dry run says what is pending, then whether it would wait.
-    let busy = writing(&tablet, config.quiet_minutes)?;
+    let busy = writing(&project.parts().0, config.quiet_minutes)?;
     if busy && !dry {
         println!("tablet in use: holding uploads");
         return Ok(());
@@ -335,16 +474,15 @@ fn sync(config: &Config, dry: bool) -> Result<()> {
     if busy {
         println!("tablet in use: a real run would hold uploads");
     }
-    let folder = ensure_folders(&tablet, config, &dir, &mut state, dry)?;
-    let sent = push(&tablet, &folder, &dir, &mut state, dry);
+    let delivered = project.deliver(dry);
     // Even if a later upload failed, so earlier ones show up. Stays pending
     // until it succeeds, in case the tablet drops off first.
-    if !dry && state.restart_pending {
-        tablet.restart_ui()?;
-        state.restart_pending = false;
-        save(&state_path, &state)?;
+    if !dry && project.state.restart_pending {
+        project.parts().0.restart_ui()?;
+        project.restarted()?;
+        watch::record_restart(config)?;
     }
-    sent
+    delivered
 }
 
 const USAGE: &str = "usage: remarkable-sync [--config FILE] COMMAND
@@ -353,6 +491,9 @@ const USAGE: &str = "usage: remarkable-sync [--config FILE] COMMAND
   answer NAME [--wait]  print the answer to NAME; exit 2 if there is none yet
   sync [--dry-run]      sync with the tablet once
   sync --watch          sync repeatedly
+  watch [DIR]           sync every config in DIR repeatedly, as one process
+  status                show whether `watch` is running and what it last reached
+  replace NAME FILE.pdf queue a new PDF for a sent document with no handwriting
   help                  show this help and the guide for agents
 
 The config is --config, else $REMARKABLE_SYNC_CONFIG, else
@@ -401,6 +542,27 @@ fn ask(config: &Config, file: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Queues `file` to replace the PDF sent as `name`. The latest request wins.
+/// The page count must match the original's.
+fn queue_replacement(config: &Config, name: &str, file: &Path) -> Result<()> {
+    let dir = Path::new(&config.dir);
+    if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name) || !dir.join("outbox").join(name).exists() {
+        bail!("nothing called {name} was asked");
+    }
+    let data = fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+    if !data.starts_with(b"%PDF") {
+        bail!("{}: not a PDF", file.display());
+    }
+    let queue = dir.join("replace");
+    fs::create_dir_all(&queue)?;
+    let part = queue.join(format!(".{name}.{}", std::process::id()));
+    fs::write(&part, data)?;
+    let _ = fs::remove_file(queue.join(format!("{name}.refused")));
+    fs::rename(&part, queue.join(name))?;
+    println!("queued replacement for {name}");
+    Ok(())
+}
+
 /// The notes directory answering `name`, once it is complete.
 fn find_answer(config: &Config, name: &str) -> Result<Option<PathBuf>> {
     let dir = Path::new(&config.dir);
@@ -440,7 +602,10 @@ fn answer(config: &Config, name: &str, wait: bool) -> Result<()> {
 
 fn run_sync(config: &Config, dry: bool, watch: bool) -> Result<()> {
     loop {
-        match sync(config, dry) {
+        let pass = watch::lock("sync.lock")?;
+        let result = sync(config, dry);
+        drop(pass);
+        match result {
             Err(e) if watch => eprintln!("{e:#}"),
             other => other?,
         }
@@ -468,6 +633,10 @@ fn main() -> Result<()> {
         ["sync"] => run_sync(&load(path)?, false, false)?,
         ["sync", "--dry-run"] => run_sync(&load(path)?, true, false)?,
         ["sync", "--watch"] => run_sync(&load(path)?, false, true)?,
+        ["replace", name, file] => queue_replacement(&load(path)?, name, Path::new(file))?,
+        ["watch"] => watch::run(None)?,
+        ["watch", dir] => watch::run(Some(dir))?,
+        ["status"] => watch::status()?,
         _ => bail!("unrecognised command\n\n{USAGE}"),
     }
     Ok(())
