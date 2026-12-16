@@ -241,10 +241,24 @@ fn replace(tablet: &Tablet, dir: &Path, state: &mut State, dry: bool) -> Result<
             continue;
         }
         let size = fs::metadata(&path)?.len();
+        // Ink may be cleared only if it is exactly what the caller has read.
+        let flag = dir.join("replace").join(format!("{name}.clear"));
+        let mut aside = String::new();
+        if let Ok(read) = fs::read_to_string(&flag) {
+            if let Some(current) = ink_hash(tablet, &id)? {
+                if current != read.trim() {
+                    // Newer writing: wait for the caller to read it and ask again.
+                    continue;
+                }
+                let kept = format!("../cleared-ink/{id}-{}", now_ms());
+                aside = format!("mkdir -p {kept} && mv {id}/*.rm {kept}/ && ");
+            }
+        }
+        let blocked = if aside.is_empty() { "true" } else { "false" };
         let script = format!(
             "if [ ! -f {id}.metadata ] || grep -Eq '\"parent\": *\"trash\"|\"deleted\": *true' {id}.metadata; then echo gone; \
-             elif ls {id}/*.rm >/dev/null 2>&1; then echo ink; \
-             else cat > {id}.pdf.part && [ $(wc -c < {id}.pdf.part) -eq {size} ] && mv {id}.pdf.part {id}.pdf && rm -rf {id}.thumbnails && echo replaced; fi"
+             elif {blocked} && ls {id}/*.rm >/dev/null 2>&1; then echo ink; \
+             else cat > {id}.pdf.part && [ $(wc -c < {id}.pdf.part) -eq {size} ] && {aside}mv {id}.pdf.part {id}.pdf && rm -rf {id}.thumbnails && echo replaced; fi"
         );
         match tablet.pipe(&script, &path)?.as_str() {
             "replaced" => {
@@ -258,6 +272,7 @@ fn replace(tablet: &Tablet, dir: &Path, state: &mut State, dry: bool) -> Result<
             other => bail!("replacing {name}: unexpected reply `{other}`"),
         }
         fs::remove_file(&path)?;
+        let _ = fs::remove_file(&flag);
     }
     Ok(())
 }
@@ -283,22 +298,27 @@ fn pages(content: &Value) -> Vec<(String, Option<usize>)> {
     }
 }
 
+/// A fingerprint of the handwriting on a document, or None if it has none.
+fn ink_hash(tablet: &Tablet, id: &str) -> Result<Option<String>> {
+    let listing = tablet.read(&format!("[ ! -d {id} ] || find {id} -name '*.rm' -exec md5sum {{}} + 2>/dev/null || find {id} -name '*.rm' -exec md5 -r {{}} +"))?;
+    let mut lines: Vec<&[u8]> = listing.split(|&b| b == b'\n').filter(|l| !l.is_empty()).collect();
+    lines.sort();
+    Ok((!lines.is_empty()).then(|| format!("{:x}", Sha256::digest(lines.join(&b'\n')))))
+}
+
 /// Renders annotated pages of one document. Returns false if there is nothing
 /// new to deliver: the ink is unchanged, or there is no handwriting. Notes from
 /// an earlier delivery are removed once the handwriting is gone.
 fn export(tablet: &Tablet, id: &str, title: &str, dir: &Path, state: &mut State) -> Result<bool> {
-    let listing = tablet.read(&format!("[ ! -d {id} ] || find {id} -name '*.rm' -exec md5sum {{}} + 2>/dev/null || find {id} -name '*.rm' -exec md5 -r {{}} +"))?;
-    let mut lines: Vec<&[u8]> = listing.split(|&b| b == b'\n').filter(|l| !l.is_empty()).collect();
-    lines.sort();
+    let hash = ink_hash(tablet, id)?;
     let out = dir.join("notes").join(id);
-    if lines.is_empty() {
+    let Some(hash) = hash else {
         if out.exists() {
             fs::remove_dir_all(&out)?;
         }
         state.done.remove(id);
         return Ok(false);
-    }
-    let hash = format!("{:x}", Sha256::digest(lines.join(&b'\n')));
+    };
     if state.done.get(id) == Some(&hash) {
         return Ok(false);
     }
@@ -336,7 +356,7 @@ fn export(tablet: &Tablet, id: &str, title: &str, dir: &Path, state: &mut State)
     let source = state.sent.iter().find(|(_, v)| *v == id).map(|(k, _)| k.clone());
     // Written last: its presence means the pages are complete.
     fs::write(out.join("manifest.json"), serde_json::to_vec_pretty(
-        &json!({"title": title, "source": source, "pages": annotated, "updated": now_ms()}))?)?;
+        &json!({"title": title, "source": source, "pages": annotated, "updated": now_ms(), "ink": hash}))?)?;
     state.done.insert(id.to_string(), hash);
     Ok(true)
 }
@@ -494,6 +514,8 @@ const USAGE: &str = "usage: remarkable-sync [--config FILE] COMMAND
   watch [DIR]           sync every config in DIR repeatedly, as one process
   status                show whether `watch` is running and what it last reached
   replace NAME FILE.pdf queue a new PDF for a sent document with no handwriting
+  replace --clear INK NAME FILE.pdf
+                        same, also setting aside handwriting whose manifest `ink` is INK
   help                  show this help and the guide for agents
 
 The config is --config, else $REMARKABLE_SYNC_CONFIG, else
@@ -544,7 +566,7 @@ fn ask(config: &Config, file: &Path) -> Result<()> {
 
 /// Queues `file` to replace the PDF sent as `name`. The latest request wins.
 /// The page count must match the original's.
-fn queue_replacement(config: &Config, name: &str, file: &Path) -> Result<()> {
+fn queue_replacement(config: &Config, name: &str, file: &Path, clear: Option<&str>) -> Result<()> {
     let dir = Path::new(&config.dir);
     if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name) || !dir.join("outbox").join(name).exists() {
         bail!("nothing called {name} was asked");
@@ -558,6 +580,10 @@ fn queue_replacement(config: &Config, name: &str, file: &Path) -> Result<()> {
     let part = queue.join(format!(".{name}.{}", std::process::id()));
     fs::write(&part, data)?;
     let _ = fs::remove_file(queue.join(format!("{name}.refused")));
+    match clear {
+        Some(ink) => fs::write(queue.join(format!("{name}.clear")), ink)?,
+        None => drop(fs::remove_file(queue.join(format!("{name}.clear")))),
+    }
     fs::rename(&part, queue.join(name))?;
     println!("queued replacement for {name}");
     Ok(())
@@ -633,7 +659,8 @@ fn main() -> Result<()> {
         ["sync"] => run_sync(&load(path)?, false, false)?,
         ["sync", "--dry-run"] => run_sync(&load(path)?, true, false)?,
         ["sync", "--watch"] => run_sync(&load(path)?, false, true)?,
-        ["replace", name, file] => queue_replacement(&load(path)?, name, Path::new(file))?,
+        ["replace", name, file] => queue_replacement(&load(path)?, name, Path::new(file), None)?,
+        ["replace", "--clear", ink, name, file] => queue_replacement(&load(path)?, name, Path::new(file), Some(ink))?,
         ["watch"] => watch::run(None)?,
         ["watch", dir] => watch::run(Some(dir))?,
         ["status"] => watch::status()?,

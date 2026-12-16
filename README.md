@@ -79,6 +79,10 @@ reached the tablet. Anything on this computer can use `ask` and `answer` at once
 Keep the page count the same. A document with handwriting, or one that was
 deleted, is left alone and `<dir>/replace/NAME.refused` says why.
 
+`replace --clear INK NAME FILE.pdf` also takes the handwriting off, but only if it
+is still what `manifest.json` reported as `ink`. The strokes are moved to
+`cleared-ink/` on the tablet, not deleted.
+
 ## Use it with an agent
 
 Tell the agent:

@@ -96,3 +96,25 @@ fn in_place_collects_nested_documents_without_a_done_folder() {
     assert!(read(&world.notes(&id).join("manifest.json")).contains("\"folder\": \"Money\""));
     assert!(world.find("done").is_none());
 }
+
+#[test]
+fn replace_clear_takes_off_only_the_ink_that_was_read() {
+    let world = World::new();
+    world.ask("doc.pdf");
+    world.ok(&["sync"]);
+    let id = world.answer_on_tablet("doc");
+    world.ok(&["sync"]);
+    let manifest: serde_json::Value = serde_json::from_str(&read(&world.notes(&id).join("manifest.json"))).unwrap();
+    fs::write(world.path("new.pdf"), "%PDF-new").unwrap();
+    let ink = world.store().join(&id).join("page-a.rm");
+
+    world.ok(&["replace", "--clear", "stale", "doc.pdf", "new.pdf"]);
+    world.ok(&["sync"]);
+    assert!(ink.exists() && world.path("sync/replace/doc.pdf").exists());
+
+    world.ok(&["replace", "--clear", manifest["ink"].as_str().unwrap(), "doc.pdf", "new.pdf"]);
+    world.ok(&["sync"]);
+    assert!(!ink.exists());
+    assert_eq!(read(&world.store().join(format!("{id}.pdf"))), "%PDF-new");
+    assert_eq!(fs::read_dir(world.path("cleared-ink")).unwrap().count(), 1);
+}
