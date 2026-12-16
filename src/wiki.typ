@@ -1,4 +1,4 @@
-// Drawn by remarkable-sync from data.json. Always three pages, so it can be replaced in place.
+// Drawn by remarkable-sync from data.json. Always four pages, so it can be replaced in place.
 #let d = json("data.json")
 #set page(width: 157mm, height: 210mm, margin: 13mm)
 #set text(size: 11pt)
@@ -44,5 +44,14 @@
       #block(spacing: 8pt)[#small[#r.when · #if r.done [done] else [received]] \ #r.text
         #if r.reply != "" [ \ → #r.reply]]
     ]
+  ]
+]
+#pagebreak()
+#sheet[
+  #heading[What is in this project's folder]
+  #set text(size: 9.5pt)
+  #if d.layout.len() == 0 [Not described. Add `layout:` to the config.]
+  #for l in d.layout [
+    #block(spacing: 8pt)[*#l.path* \ #l.purpose]
   ]
 ]

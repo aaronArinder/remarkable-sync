@@ -152,6 +152,8 @@ fn content(config: &Config, dir: &Path, state: &State, docs: &BTreeMap<String, V
         "notes_updated": when(changed),
         "commits": commits,
         "requests": requests,
+        "layout": config.layout.iter()
+            .map(|(path, purpose)| json!({"path": path, "purpose": purpose.trim()})).collect::<Vec<_>>(),
     }))
 }
 

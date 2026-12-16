@@ -122,7 +122,7 @@ fn replace_clear_takes_off_only_the_ink_that_was_read() {
 #[test]
 fn the_wiki_is_drawn_takes_requests_and_follows_the_folder() {
     let world = World::new();
-    world.configure("local_root: store\nquiet_minutes: 0\n");
+    world.configure("local_root: store\nquiet_minutes: 0\nlayout:\n  notes/: what was written\n");
     world.ok(&["wiki"]);
     world.ask("question.pdf");
     world.ok(&["sync"]);

@@ -131,7 +131,7 @@ and follow it." For a project with a wiki:
 ## Project wiki
 
 `remarkable-sync --config FILE wiki` creates `wiki.md` in the config's `dir`. From
-then on a three-page `wiki` document sits in the project's folder: what is waiting on
+then on a four-page `wiki` document sits in the project's folder: what is waiting on
 you, the notes in `wiki.md`, the latest commits (set `repo:`), and lines to write
 requests on. It is redrawn in place when any of that changes. A request is saved under
 `dir/requests/`; `requests` lists the open ones and `requests done ID TEXT` closes one.
