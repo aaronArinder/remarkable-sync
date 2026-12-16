@@ -10,17 +10,17 @@
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ p.makeWrapper ];
-          nativeCheckInputs = [ p.poppler-utils ];
+          nativeCheckInputs = [ p.poppler-utils p.typst p.git ];
           postInstall = ''
             wrapProgram $out/bin/remarkable-sync \
-              --prefix PATH : ${p.poppler-utils}/bin \
+              --prefix PATH : ${p.lib.makeBinPath [ p.poppler-utils p.typst ]} \
               --set FONTCONFIG_FILE ${p.makeFontsConf { fontDirectories = [ p.liberation_ttf p.dejavu_fonts ]; }}
           '';
         };
       });
       devShells = each (s: let p = nixpkgs.legacyPackages.${s}; in {
         default = p.mkShell {
-          packages = [ p.cargo p.rustc p.poppler-utils ];
+          packages = [ p.cargo p.rustc p.poppler-utils p.typst ];
           # Substitutes for fonts a PDF does not embed.
           FONTCONFIG_FILE = p.makeFontsConf { fontDirectories = [ p.liberation_ttf p.dejavu_fonts ]; };
         };

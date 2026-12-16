@@ -2,6 +2,7 @@ mod ink;
 mod render;
 mod tablet;
 mod watch;
+mod wiki;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,8 @@ struct Config {
     /// `done_folder`. A document is read once its ink has been quiet.
     #[serde(default)]
     in_place: bool,
+    /// The project's git repository; its latest commits are shown on the wiki.
+    repo: Option<String>,
 }
 
 fn restart_gap_minutes() -> u32 {
@@ -68,6 +71,8 @@ struct State {
     /// Something was added that the tablet's interface has not loaded yet.
     #[serde(default)]
     restart_pending: bool,
+    #[serde(default)]
+    wiki: wiki::Wiki,
 }
 
 fn expand(path: &str) -> PathBuf {
@@ -372,7 +377,8 @@ fn pull(tablet: &Tablet, config: &Config, dir: &Path, state: &mut State, dry: bo
         return Ok(());
     };
     for (id, meta) in &docs {
-        if meta["type"] != "DocumentType" {
+        // The wiki is read by its own rules.
+        if meta["type"] != "DocumentType" || state.sent.get(wiki::NAME) == Some(id) {
             continue;
         }
         // The folders between `folder` and the document.
@@ -451,7 +457,14 @@ impl<'a> Project<'a> {
 
     fn collect(&mut self, dry: bool) -> Result<()> {
         let (tablet, config, dir, state) = self.parts();
-        pull(&tablet, config, dir, state, dry)
+        pull(&tablet, config, dir, state, dry)?;
+        // A broken wiki must not stop the project's documents.
+        if !dry {
+            if let Err(e) = wiki::refresh(&tablet, config, dir, state) {
+                eprintln!("wiki: {e:#}");
+            }
+        }
+        Ok(())
     }
 
     /// Sends and replaces. The caller restarts the interface.
@@ -516,6 +529,9 @@ const USAGE: &str = "usage: remarkable-sync [--config FILE] COMMAND
   replace NAME FILE.pdf queue a new PDF for a sent document with no handwriting
   replace --clear INK NAME FILE.pdf
                         same, also setting aside handwriting whose manifest `ink` is INK
+  wiki                  give this project a wiki: prints the wiki.md to keep up to date
+  requests [--wait]     print requests written on the wiki; exit 2 if none are open
+  requests done ID TEXT close one; TEXT is shown beside it on the wiki
   help                  show this help and the guide for agents
 
 The config is --config, else $REMARKABLE_SYNC_CONFIG, else
@@ -536,6 +552,7 @@ fn load(path: Option<String>) -> Result<Config> {
     config.dir = resolve(&config.dir);
     config.on_notes = config.on_notes.as_deref().map(resolve);
     config.local_root = config.local_root.as_deref().map(resolve);
+    config.repo = config.repo.as_deref().map(resolve);
     if !config.key.is_empty() {
         config.key = resolve(&config.key);
     }
@@ -661,6 +678,10 @@ fn main() -> Result<()> {
         ["sync", "--watch"] => run_sync(&load(path)?, false, true)?,
         ["replace", name, file] => queue_replacement(&load(path)?, name, Path::new(file), None)?,
         ["replace", "--clear", ink, name, file] => queue_replacement(&load(path)?, name, Path::new(file), Some(ink))?,
+        ["wiki"] => wiki::init(&load(path)?)?,
+        ["requests"] => wiki::open_requests(&load(path)?, false)?,
+        ["requests", "--wait"] => wiki::open_requests(&load(path)?, true)?,
+        ["requests", "done", id, reply] => wiki::close(&load(path)?, id, reply)?,
         ["watch"] => watch::run(None)?,
         ["watch", dir] => watch::run(Some(dir))?,
         ["status"] => watch::status()?,

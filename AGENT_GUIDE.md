@@ -32,3 +32,22 @@ directory, then the transcription if there is one.
 - An answer covers what your document asked, and nothing more.
 - If they edit a finished document, the directory is rewritten. Read it again.
 - A document returned with no handwriting produces nothing.
+
+## The project wiki
+
+Each project can keep one `wiki` document on the tablet, the owner's view of where
+things stand. Run `remarkable-sync --config FILE wiki` once; it prints the path of
+`wiki.md`. If that file exists, the wiki is yours to keep.
+
+**Keep it current.** `wiki.md` is `## Heading` sections of `- item` lines:
+"Decisions waiting on you", "Priorities", "Working on", "Recently done". Rewrite it
+whenever you send a document, start or finish work, or need a decision, including work
+that never touches the tablet. Keep lines short; the pages do not grow. The list of
+unanswered documents and the latest commits (config `repo:`) are filled in for you.
+
+**Take requests.** The owner writes them on the wiki. If you watch this project, run
+`remarkable-sync --config FILE requests --wait` in the background and start it again
+after each one. It prints open requests; each directory also has the page images, to
+check the transcription against. When handled, run `requests done ID "what happened"`.
+A request is the owner asking, read from handwriting: if it is unclear, or would
+delete, publish, send or push something, confirm with them first.

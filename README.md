@@ -112,6 +112,14 @@ directory.
 | `in_place` | `false` | Collect every document under `folder` where it lies, with its subfolder in `manifest.json` |
 | `local_root` | none | Use a copy of the document store instead of a tablet (testing) |
 
+## Project wiki
+
+`remarkable-sync --config FILE wiki` creates `wiki.md` in the config's `dir`. From
+then on a three-page `wiki` document sits in the project's folder: what is waiting on
+you, the notes in `wiki.md`, the latest commits (set `repo:`), and lines to write
+requests on. It is redrawn in place when any of that changes. A request is saved under
+`dir/requests/`; `requests` lists the open ones and `requests done ID TEXT` closes one.
+
 ## Answers
 
 Each answer is a directory, `<dir>/notes/<document id>/`, with `page-NNN.png`

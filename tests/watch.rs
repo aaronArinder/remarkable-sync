@@ -118,3 +118,36 @@ fn replace_clear_takes_off_only_the_ink_that_was_read() {
     assert_eq!(read(&world.store().join(format!("{id}.pdf"))), "%PDF-new");
     assert_eq!(fs::read_dir(world.path("cleared-ink")).unwrap().count(), 1);
 }
+
+#[test]
+fn the_wiki_is_drawn_takes_requests_and_follows_the_folder() {
+    let world = World::new();
+    world.configure("local_root: store\nquiet_minutes: 0\n");
+    world.ok(&["wiki"]);
+    world.ask("question.pdf");
+    world.ok(&["sync"]);
+    world.ok(&["sync"]);
+    let (id, _) = world.find("wiki").unwrap();
+    let pdf = world.store().join(format!("{id}.pdf"));
+    let first = fs::read(&pdf).unwrap();
+
+    // Nothing new to say: nothing is redrawn.
+    world.ok(&["sync"]);
+    assert!(!world.path("sync/replace/wiki.pdf").exists());
+    assert_eq!(fs::read(&pdf).unwrap(), first);
+
+    world.write_on("wiki", &fixtures::rm_with_ink());
+    world.ok(&["sync"]);
+    let listed = stdout(&world.bare_command().args(["--config", "config.yaml", "requests"]).output().unwrap());
+    let request = listed.split_whitespace().nth(1).expect("an open request").to_string();
+    // The ink is cleared and the request is listed on a new drawing.
+    assert!(!world.store().join(&id).join("page-a.rm").exists());
+    assert_ne!(fs::read(&pdf).unwrap(), first);
+
+    world.ok(&["requests", "done", &request, "did it"]);
+    assert_eq!(world.bare_command().args(["--config", "config.yaml", "requests"]).status().unwrap().code(), Some(2));
+
+    fs::remove_file(world.store().join(format!("{id}.metadata"))).unwrap();
+    world.ok(&["sync"]);
+    assert_ne!(world.find("wiki").unwrap().0, id);
+}

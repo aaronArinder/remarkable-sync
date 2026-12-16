@@ -31,6 +31,7 @@ impl Env {
             done_folder: "done".into(),
             restart_gap_minutes: 0,
             in_place: false,
+            repo: None,
             env: BTreeMap::new(),
             local_root: Some(self.root.path().to_string_lossy().into_owned()),
         }
