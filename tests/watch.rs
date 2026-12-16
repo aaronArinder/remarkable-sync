@@ -151,3 +151,26 @@ fn the_wiki_is_drawn_takes_requests_and_follows_the_folder() {
     world.ok(&["sync"]);
     assert_ne!(world.find("wiki").unwrap().0, id);
 }
+
+#[test]
+fn a_kept_document_is_read_in_place_and_sent_again_when_it_leaves() {
+    let world = World::new();
+    world.configure("local_root: store\nquiet_minutes: 0\nkeep: [page.pdf]\n");
+    world.ask("page.pdf");
+    world.ok(&["sync"]);
+    let id = world.write_on("page", &fixtures::rm_with_ink());
+    world.ok(&["sync"]);
+    assert!(read(&world.notes(&id).join("manifest.json")).contains("page.pdf"));
+
+    world.move_to_done(&id);
+    world.ok(&["sync"]);
+    let copies = world.library().into_iter().filter(|(_, m)| m["visibleName"] == "page").count();
+    assert_eq!(copies, 2);
+}
+
+#[test]
+fn layout_says_what_the_config_says() {
+    let world = World::new();
+    world.configure("local_root: store\nlayout:\n  wiki.md: keep it current\n");
+    assert!(world.ok(&["layout"]).contains("wiki.md  keep it current"));
+}

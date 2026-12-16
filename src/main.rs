@@ -43,6 +43,14 @@ struct Config {
     in_place: bool,
     /// The project's git repository; its latest commits are shown on the wiki.
     repo: Option<String>,
+    /// Sent documents that stay in `folder`: they are read where they lie, and
+    /// sent again if they are moved or deleted.
+    #[serde(default)]
+    keep: Vec<String>,
+    /// What the files and folders in `dir` are for, in the owner's words, for
+    /// whoever works there. Printed by `layout`.
+    #[serde(default)]
+    layout: BTreeMap<String, String>,
 }
 
 fn restart_gap_minutes() -> u32 {
@@ -366,6 +374,71 @@ fn export(tablet: &Tablet, id: &str, title: &str, dir: &Path, state: &mut State)
     Ok(true)
 }
 
+/// Delivers one document's handwriting, if any is new. `inside` is where an
+/// in-place document lies.
+fn take(tablet: &Tablet, config: &Config, dir: &Path, state: &mut State, id: &str, title: &str, inside: Option<Vec<String>>) -> Result<()> {
+    // Half-written pages wait for the writer to stop.
+    let kept = state.sent.iter().any(|(name, sent)| sent == id && config.keep.contains(name));
+    if (inside.is_some() || kept) && config.quiet_minutes > 0 {
+        let recent = format!("[ ! -d {id} ] || find {id} -name '*.rm' -mmin -{}", config.quiet_minutes);
+        if !tablet.read(&recent)?.is_empty() {
+            return Ok(());
+        }
+    }
+    match export(tablet, id, title, dir, state) {
+        Ok(false) => {}
+        Ok(true) => {
+            let out = dir.join("notes").join(id);
+            println!("notes: {title} -> {}", out.display());
+            if let Some(inside) = inside {
+                let path = out.join("manifest.json");
+                let mut manifest: Value = serde_json::from_slice(&fs::read(&path)?)?;
+                manifest["folder"] = inside.join("/").into();
+                fs::write(&path, serde_json::to_vec_pretty(&manifest)?)?;
+            }
+            if let Some(hook) = &config.on_notes {
+                // Forget the delivery if the hook fails, so it runs again.
+                match Command::new(expand(hook)).arg(&out).envs(&config.env).status() {
+                    Ok(status) if status.success() => {}
+                    other => {
+                        eprintln!("on_notes failed, will retry: {other:?}");
+                        state.done.remove(id);
+                    }
+                }
+            }
+            save(&dir.join(".state.json"), state)?;
+        }
+        Err(e) => eprintln!("{title}: {e:#}"),
+    }
+    Ok(())
+}
+
+/// Reads the kept documents, and forgets any that left the folder so that the
+/// next delivery sends it again.
+fn kept(tablet: &Tablet, config: &Config, dir: &Path, state: &mut State) -> Result<()> {
+    if config.keep.is_empty() {
+        return Ok(());
+    }
+    let docs = library(tablet)?;
+    let Some(folder) = find_folder(&docs, &config.folder)? else { return Ok(()) };
+    for name in &config.keep {
+        let Some(id) = state.sent.get(name).cloned() else { continue };
+        match docs.get(&id) {
+            Some(meta) if meta["parent"] == folder.as_str() => {
+                let title = meta["visibleName"].as_str().unwrap_or("untitled");
+                take(tablet, config, dir, state, &id, title, None)?;
+            }
+            _ => {
+                state.sent.remove(name);
+                let _ = fs::remove_file(dir.join("replace").join(name));
+                let _ = fs::remove_file(dir.join("replace").join(format!("{name}.clear")));
+                save(&dir.join(".state.json"), state)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn pull(tablet: &Tablet, config: &Config, dir: &Path, state: &mut State, dry: bool) -> Result<()> {
     let docs = library(tablet)?;
     let path = match config.in_place {
@@ -392,37 +465,7 @@ fn pull(tablet: &Tablet, config: &Config, dir: &Path, state: &mut State, dry: bo
             continue;
         }
         // Half-written pages wait for the writer to stop.
-        if config.in_place && config.quiet_minutes > 0 {
-            let recent = format!("[ ! -d {id} ] || find {id} -name '*.rm' -mmin -{}", config.quiet_minutes);
-            if !tablet.read(&recent)?.is_empty() {
-                continue;
-            }
-        }
-        match export(tablet, id, title, dir, state) {
-            Ok(false) => {}
-            Ok(true) => {
-                let out = dir.join("notes").join(id);
-                println!("notes: {title} -> {}", out.display());
-                if config.in_place {
-                    let path = out.join("manifest.json");
-                    let mut manifest: Value = serde_json::from_slice(&fs::read(&path)?)?;
-                    manifest["folder"] = inside.join("/").into();
-                    fs::write(&path, serde_json::to_vec_pretty(&manifest)?)?;
-                }
-                if let Some(hook) = &config.on_notes {
-                    // Forget the delivery if the hook fails, so it runs again.
-                    match Command::new(expand(hook)).arg(&out).envs(&config.env).status() {
-                        Ok(status) if status.success() => {}
-                        other => {
-                            eprintln!("on_notes failed, will retry: {other:?}");
-                            state.done.remove(id);
-                        }
-                    }
-                }
-                save(&dir.join(".state.json"), state)?;
-            }
-            Err(e) => eprintln!("{title}: {e:#}"),
-        }
+        take(tablet, config, dir, state, id, title, config.in_place.then_some(inside))?;
     }
     save(&dir.join(".state.json"), state)
 }
@@ -458,6 +501,9 @@ impl<'a> Project<'a> {
     fn collect(&mut self, dry: bool) -> Result<()> {
         let (tablet, config, dir, state) = self.parts();
         pull(&tablet, config, dir, state, dry)?;
+        if !dry {
+            kept(&tablet, config, dir, state)?;
+        }
         // A broken wiki must not stop the project's documents.
         if !dry {
             if let Err(e) = wiki::refresh(&tablet, config, dir, state) {
@@ -529,6 +575,7 @@ const USAGE: &str = "usage: remarkable-sync [--config FILE] COMMAND
   replace NAME FILE.pdf queue a new PDF for a sent document with no handwriting
   replace --clear INK NAME FILE.pdf
                         same, also setting aside handwriting whose manifest `ink` is INK
+  layout                print what the config's directory holds
   wiki                  give this project a wiki: prints the wiki.md to keep up to date
   requests [--wait]     print requests written on the wiki; exit 2 if none are open
   requests done ID TEXT close one; TEXT is shown beside it on the wiki
@@ -559,6 +606,15 @@ fn load(path: Option<String>) -> Result<Config> {
     Ok(config)
 }
 
+/// What a config's directory holds: the parts this tool makes, then the owner's.
+fn layout(config: &Config) {
+    println!("tablet folder: {}\ndirectory: {}", config.folder, config.dir);
+    println!("  outbox/  PDFs queued for the tablet\n  notes/   what was written on them");
+    for (path, purpose) in &config.layout {
+        println!("  {path}  {}", purpose.trim().replace('\n', "\n      "));
+    }
+}
+
 /// Copies a PDF into the outbox under its own name.
 fn ask(config: &Config, file: &Path) -> Result<()> {
     let name = file.file_name().and_then(|n| n.to_str()).context("not a file name")?;
@@ -578,6 +634,9 @@ fn ask(config: &Config, file: &Path) -> Result<()> {
     fs::remove_file(&part)?;
     linked.with_context(|| format!("queueing {name} (a name can only be used once)"))?;
     println!("queued {name}");
+    if !config.layout.is_empty() {
+        println!("this directory has a described layout: see `remarkable-sync layout` with the same config");
+    }
     Ok(())
 }
 
@@ -678,6 +737,7 @@ fn main() -> Result<()> {
         ["sync", "--watch"] => run_sync(&load(path)?, false, true)?,
         ["replace", name, file] => queue_replacement(&load(path)?, name, Path::new(file), None)?,
         ["replace", "--clear", ink, name, file] => queue_replacement(&load(path)?, name, Path::new(file), Some(ink))?,
+        ["layout"] => layout(&load(path)?),
         ["wiki"] => wiki::init(&load(path)?)?,
         ["requests"] => wiki::open_requests(&load(path)?, false)?,
         ["requests", "--wait"] => wiki::open_requests(&load(path)?, true)?,

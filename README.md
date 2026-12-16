@@ -107,10 +107,26 @@ directory.
 | `env` | none | Extra environment variables for `on_notes` |
 | `done_folder` | `done` | Subfolder that marks a document as answered |
 | `interval_seconds` | `60` | Time between syncs with `--watch` |
+| `keep` | none | Sent documents to read where they lie, and send again if moved or deleted |
 | `quiet_minutes` | `5` | Hold uploads until no ink was saved this long |
 | `restart_gap_minutes` | `5` | `watch` leaves this long between restarts of the screen |
 | `in_place` | `false` | Collect every document under `folder` where it lies, with its subfolder in `manifest.json` |
 | `local_root` | none | Use a copy of the document store instead of a tablet (testing) |
+
+## Describing the directory
+
+`layout:` in a config says what the files in `dir` are for. `remarkable-sync layout`
+prints it, so an agents file only needs: "Run `remarkable-sync --config FILE layout`
+and follow it." For a project with a wiki:
+
+    layout:
+      wiki.md: >
+        Status shown on the tablet: `## Heading` sections of `- item` lines.
+        Rewrite it when work starts, finishes or needs a decision.
+      requests/: >
+        Requests written on the wiki. Keep `requests --wait` running, then
+        `requests done ID "what happened"`. Confirm before deleting, publishing,
+        sending or pushing anything a request asks for.
 
 ## Project wiki
 

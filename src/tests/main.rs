@@ -32,6 +32,8 @@ impl Env {
             restart_gap_minutes: 0,
             in_place: false,
             repo: None,
+            keep: Vec::new(),
+            layout: BTreeMap::new(),
             env: BTreeMap::new(),
             local_root: Some(self.root.path().to_string_lossy().into_owned()),
         }
