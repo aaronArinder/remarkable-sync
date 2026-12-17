@@ -125,8 +125,10 @@ fn content(config: &Config, dir: &Path, state: &State, docs: &BTreeMap<String, V
     let notes = dir.join("wiki.md");
     let changed = fs::metadata(&notes)?.modified()?.duration_since(UNIX_EPOCH)?.as_millis();
     let text = fs::read_to_string(&notes)?;
-    // Documents still sitting in the folder have not been answered.
+    // Documents still sitting in the folder have not been answered. Read in place,
+    // they never leave, so nothing can be said to be waiting.
     let mut waiting: Vec<(u128, &str)> = docs.iter()
+        .filter(|_| !config.in_place)
         .filter(|(id, m)| m["type"] == "DocumentType" && state.sent.values().any(|v| v == *id))
         .filter(|(id, _)| state.sent.get(NAME) != Some(*id))
         .filter(|(_, m)| below(docs, m, folder).is_some_and(|inside| inside.is_empty()))
