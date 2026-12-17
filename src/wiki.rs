@@ -222,7 +222,8 @@ pub fn refresh(tablet: &Tablet, config: &Config, dir: &Path, state: &mut State) 
         state.wiki.read = state.sent.get(NAME).and_then(|id| state.done.get(id)).cloned();
     }
     let content = content(config, dir, state, &docs, &folder)?;
-    let digest = format!("{:x}", Sha256::digest(content.to_string()));
+    // The layout of the page counts too, so a new drawing of it is sent.
+    let digest = format!("{:x}", Sha256::digest(format!("{content}{TEMPLATE}")));
     if digest == state.wiki.digest && state.wiki.read.is_none() {
         return Ok(());
     }

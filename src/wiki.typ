@@ -8,7 +8,10 @@
 #let decisions = d.sections.filter(s => lower(s.title).starts-with("decision") or lower(s.title).starts-with("priorit"))
 #let rest = d.sections.filter(s => s not in decisions)
 
+// The front page keeps room to write at its foot, however long the lists are.
 #sheet[
+  #grid(rows: (1fr, auto), row-gutter: 8pt,
+    block(height: 100%, width: 100%, clip: true)[
   #text(size: 18pt, weight: "bold", d.project) #h(1fr) #small[as of #d.drawn]
   #for s in decisions [
     #heading(s.title)
@@ -20,6 +23,12 @@
     #block(spacing: 6pt)[#w.name #h(1fr) #small(w.sent)]
   ]
   #if d.waiting.len() > 14 [#small[and #(d.waiting.len() - 14) newer]]
+    ],
+    [
+      #heading[Requests]
+      #small[Write here, or on the requests page.]
+      #for _ in range(3) { v(22pt); line(length: 100%, stroke: 0.5pt + luma(150)) }
+    ])
 ]
 #pagebreak()
 #sheet[
