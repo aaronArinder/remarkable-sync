@@ -130,7 +130,9 @@ fn content(config: &Config, dir: &Path, state: &State, docs: &BTreeMap<String, V
     let mut waiting: Vec<(u128, &str)> = docs.iter()
         .filter(|_| !config.in_place)
         .filter(|(id, m)| m["type"] == "DocumentType" && state.sent.values().any(|v| v == *id))
-        .filter(|(id, _)| state.sent.get(NAME) != Some(*id))
+        // The wiki and kept documents are not questions.
+        .filter(|(id, _)| !config.keep.iter().map(String::as_str).chain([NAME])
+            .any(|name| state.sent.get(name) == Some(*id)))
         .filter(|(_, m)| below(docs, m, folder).is_some_and(|inside| inside.is_empty()))
         .map(|(_, m)| {
             let sent = m["createdTime"].as_str().or(m["lastModified"].as_str()).and_then(|s| s.parse().ok()).unwrap_or(0);
