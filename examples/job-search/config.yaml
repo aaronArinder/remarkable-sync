@@ -1,0 +1,14 @@
+# A job search: postings reviewed on paper, drafts sent back for marking.
+host: root@TABLET_IP
+key: ~/.ssh/remarkable
+folder: agents/job search
+dir: ~/remarkable-agents-job-search
+quiet_minutes: 1
+on_notes: ./react.sh
+layout:
+  wiki.md: >
+    Status shown on the tablet. Rewrite it after each round of review.
+  requests/: >
+    Requests written on the wiki. Never apply or send a message without a yes.
+  drafts/: >
+    Cover letters and resumes. Send each one as a PDF before it goes anywhere.

@@ -113,6 +113,9 @@ directory.
 | `in_place` | `false` | Collect every document under `folder` where it lies, with its subfolder in `manifest.json` |
 | `local_root` | none | Use a copy of the document store instead of a tablet (testing) |
 
+[examples/](examples/README.md) has three made-up projects with their configs and
+rendered wikis.
+
 ## Describing the directory
 
 `layout:` in a config says what the files in `dir` are for. `remarkable-sync layout`

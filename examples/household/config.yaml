@@ -1,0 +1,14 @@
+# Not only code: any folder an agent looks after can have a wiki.
+host: root@TABLET_IP
+key: ~/.ssh/remarkable
+folder: agents/household
+dir: ~/remarkable-agents-household
+quiet_minutes: 5
+on_notes: ./react.sh
+layout:
+  wiki.md: >
+    What is planned, bought and owed. Update it when a request is handled.
+  requests/: >
+    Requests written on the wiki. Ask before ordering or booking anything.
+  lists/: >
+    Shopping and repair lists, one Markdown file each.

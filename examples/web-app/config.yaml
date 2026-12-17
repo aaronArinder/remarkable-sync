@@ -1,0 +1,18 @@
+# A software project. Copy, then set host, key and your own paths.
+host: root@TABLET_IP
+key: ~/.ssh/remarkable
+folder: agents/web app
+dir: ~/remarkable-agents-web-app
+repo: ~/projects/web-app     # latest commits are shown on the wiki
+quiet_minutes: 5
+on_notes: ./react.sh         # transcribes handwriting, including requests
+layout:
+  wiki.md: >
+    Status shown on the tablet: `## Heading` sections of short `- item` lines.
+    Rewrite it when you send a document, start or finish work, or need a decision.
+  requests/: >
+    Requests written on the wiki. Keep `requests --wait` running; close one with
+    `requests done ID "what happened"`. Confirm before deleting, publishing,
+    sending or pushing anything a request asks for.
+  decisions/: >
+    One note per decision made on the tablet, so it is not asked twice.
