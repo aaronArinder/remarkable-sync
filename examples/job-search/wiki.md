@@ -7,7 +7,7 @@
 
 ## Working on
 - Resume version for infrastructure roles
-- Notes for Friday's call with Contoso
+- Notes for Friday's call with Acme Corp
 
 ## Recently done
 - 14 postings reviewed: 3 shortlisted, 11 passed over
